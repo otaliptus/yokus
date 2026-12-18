@@ -14,6 +14,7 @@ export class StopDirector {
 
   resetAll() {
     const g = this.game;
+    if (g.player) setHeadTarget(g.player, null);
     if (g.world?.wall?.length > 3) {
       for (const k of g.world.wall.splice(3)) g.world.scene.remove(k);
     }
@@ -188,6 +189,7 @@ export class StopDirector {
         g.ui.fkHud?.classList.remove('visible');
       }
     }
+    g.syncMenuReturnUi?.();
     this.stopChat();
     g.rig.snapToStop(n);
     g.state.mode = n === 7 ? 'ending' : 'interact';
@@ -393,7 +395,12 @@ export class StopDirector {
     }
     if (n === 2) {
       if (id === 'football-ball') return g.football.phase === 'aim' || g.football.phase === 'charging';
-      if (id.startsWith('npc-pitchkid-')) return g.football.phase === 'aim';
+      if (id.startsWith('npc-pitchkid-')) {
+        if (g.football.phase !== 'aim') return false;
+        const idx = Number(id.split('-')[2]) || 0;
+        if (g.football.lapRunner?.kid && g.football.lapRunner.kid === g.world.pitchKids[idx]) return false;
+        return true;
+      }
       return false;
     }
     if (n === 3) {
@@ -472,6 +479,7 @@ export class StopDirector {
     if (id.startsWith('leave-')) {
       const n = Number(id.split('-')[1]);
       if (this.canLeave(n) && g.state.stop === n) {
+        this.stopChat();
         w.popInteractable(id);
         if (n === 2) {
           // Never leave the football stalled mid-net/mid-pitch when leaving Stop 2!
@@ -558,6 +566,7 @@ export class StopDirector {
     // STOP 2: CLEAN DRAG-FROM-BALL FREE KICKS (pull back like a slingshot OR drag straight onto the goal; slide back to cancel!)
     if (g.state.stop === 2) {
       if (id === 'charge-start' && g.football.phase === 'aim') {
+        this.stopChat();
         const f = g.football;
         f.phase = 'charging';
         f.charging = true;
@@ -589,6 +598,7 @@ export class StopDirector {
         return;
       }
       if (id === 'shoot' || id === 'football-ball') {
+        this.stopChat();
         const f = g.football;
         if (f.phase === 'charging') {
           if (opts.cursor && !opts.aim) {
@@ -994,6 +1004,7 @@ export class StopDirector {
     const g = this.game;
     const f = g.football;
     if (f.phase !== 'charging' && f.phase !== 'aim') return;
+    this.stopChat();
     if (opts.cursor && !opts.dragged && !f.dragMoved) this.aimAt(opts.cursor);
     f.pendingOpts = opts;
     f.phase = 'runup';
@@ -1070,6 +1081,7 @@ export class StopDirector {
       if (f.lapRunner?.kid === k) return;
       k.userData.action = 'idle';
       k.userData.actionUntil = 0;
+      setHeadTarget(k, null);
       faceFigure(k, w.ballSpot);
     });
     w.keeper.position.set(w.pitchCenter.x, w.pitchCenter.y, -5.8);
@@ -1084,6 +1096,7 @@ export class StopDirector {
       setPose(g.player, 'stand', true);
       faceFigure(g.player, w.goal.position);
     }
+    setHeadTarget(g.player, null);
     g.player.userData.action = 'idle';
     g.player.userData.actionUntil = 0;
   }
@@ -1092,6 +1105,7 @@ export class StopDirector {
     const g = this.game;
     const w = g.world;
     const f = g.football;
+    this.stopChat();
     f.phase = 'memory';
     f.lapRunner = null;
     w.pitchKids.forEach((k) => {
@@ -1245,11 +1259,6 @@ export class StopDirector {
         const ovenPull = V(w.oven.position.x + 0.1, w.oven.position.y + 1.18, w.oven.position.z + 0.2);
         const midAir = V(w.oven.position.x - 0.35, w.oven.position.y + 1.54, w.oven.position.z + 0.95);
         const tableTopSpot = w.breadBase.clone().add(V(0, 0.11, 0));
-        // Sensible tandır lid tilts slightly open while Aunt pulls the hot bread, then rests half-ajar!
-        if (w.tandirLid) {
-          const lidOpen = Math.sin(clamp(p / 0.55, 0, 1) * Math.PI);
-          w.tandirLid.rotation.z = 0.16 + lidOpen * 0.32;
-        }
         if (w.breadBitePiece) {
           w.breadBitePiece.visible = true;
           if (p < 0.42) {
@@ -2069,7 +2078,7 @@ export class StopDirector {
     this.updatePitchBackground(dt);
 
     if (f.phase === 'aim') {
-      faceFigureSmooth(g.player, w.goal.position, dt, 6);
+      if (!g.chat?.active) faceFigureSmooth(g.player, w.goal.position, dt, 6);
       w.keeper.position.x = lerp(w.keeper.position.x, gx, 1 - Math.exp(-dt * 3));
     }
 
@@ -2772,12 +2781,10 @@ export class StopDirector {
     if (t >= 19.5 && t < 26.5) g.ui.ending.classList.add('visible');
     else g.ui.ending.classList.remove('visible');
 
-    // After the title card fades cleanly over the dusk village, transition straight into village Free Roam!
-    if (t >= 29.0) {
-      g.state.white = 0;
-      g.ui.ending.classList.remove('visible');
+    // After the title card fades cleanly over the dusk village, open the 5-option selection menu!
+    if (t >= 27.2) {
       g.finish();
-      g.startFreeRoam();
+      g.returnToDuskPanorama();
     }
   }
 
@@ -2787,7 +2794,17 @@ export class StopDirector {
     const c = g.chat;
     if (!c?.active) return;
     setHeadTarget(g.player, null);
-    for (const npc of c.npcs) setHeadTarget(npc, null);
+    if (String(g.player.userData?.action || '').startsWith('chat-')) {
+      g.player.userData.action = 'idle';
+      g.player.userData.actionUntil = 0;
+    }
+    for (const npc of c.npcs) {
+      setHeadTarget(npc, null);
+      if (String(npc.userData?.action || '').startsWith('chat-')) {
+        npc.userData.action = 'idle';
+        npc.userData.actionUntil = 0;
+      }
+    }
     c.active = false;
     c.npcId = null;
     c.npcs = [];
@@ -2813,7 +2830,8 @@ export class StopDirector {
     } else if (npcId.startsWith('npc-pitchkid-')) {
       const idx = Number(npcId.split('-')[2]) || 0;
       duration = 4.6;
-      if (w.pitchKids[idx]) npcs = [w.pitchKids[idx]];
+      const kid = w.pitchKids[idx];
+      if (kid && g.football.lapRunner?.kid !== kid) npcs = [kid];
     } else if (npcId === 'npc-riverkid') {
       duration = 5.6;
       npcs = [w.riverKid];
@@ -2857,6 +2875,13 @@ export class StopDirector {
     }
 
     const primary = c.npcs[0];
+    // Turn standing figures naturally toward each other on the football pitch instead of twisting their necks sideways!
+    if (g.state.stop === 2 && g.player.userData.pose === 'stand') {
+      faceFigureSmooth(g.player, primary.position, dt, 8);
+      for (const npc of c.npcs) {
+        if (npc.userData.pose === 'stand') faceFigureSmooth(npc, g.player.position, dt, 8);
+      }
+    }
     // Keep player & NPCs looking warmly at each other throughout the conversation!
     setHeadTarget(g.player, primary.position, 1.0);
     for (const npc of c.npcs) {

@@ -76,11 +76,24 @@ const OutlineGradeShader = {
       offsets[2] = vec2(0.0, texel.y);
       offsets[3] = vec2(0.0, -texel.y);
 
-      bool depthEdge = false;
-      bool convexHighlight = false;
+      float ndotv = clamp(abs(n0.z), 0.24, 1.0);
+      float slopeScale = 1.0 / ndotv;
+      float depthThresh = 0.0040 * slopeScale;
+
+      float depthEdgeStrength = 0.0;
+      float convexStrength = 0.0;
+      float concaveStrength = 0.0;
       bool foliageHere = texture2D(tFoliage, vUv).r > 0.01;
       bool adjacentFoliage = false;
       bool foliageSilhouette = false;
+
+      vec2 dirs[4];
+      dirs[0] = vec2(1.0, 0.0);
+      dirs[1] = vec2(-1.0, 0.0);
+      dirs[2] = vec2(0.0, 1.0);
+      dirs[3] = vec2(0.0, -1.0);
+
+      float sunDot0 = dot(n0, sunDirInView);
 
       for (int i = 0; i < 4; i++) {
         vec2 nuv = safeUv(vUv + offsets[i]);
@@ -88,17 +101,28 @@ const OutlineGradeShader = {
         if (fN) adjacentFoliage = true;
         float dN = linearDepth(texture2D(tDepth, nuv).x);
         vec3 nN = normalize(texture2D(tNormal, nuv).xyz * 2.0 - 1.0);
+        float dDiff = dN - d0;
 
-        // Foreground object edge against deeper background
-        if (dN - d0 > 0.0045) {
-          depthEdge = true;
+        // Foreground object silhouette edge against deeper background (slope-compensated!)
+        if (dDiff > depthThresh) {
+          float edgeAmt = clamp((dDiff - depthThresh) / (depthThresh * 0.85), 0.0, 1.0);
+          depthEdgeStrength = max(depthEdgeStrength, edgeAmt);
           if (foliageHere && !fN) foliageSilhouette = true;
         }
-        // Subtle inner crease / convex bevel highlight on sun-facing edges
-        float nDot = dot(n0, nN);
-        if (nDot < 0.72 && abs(dN - d0) < 0.006) {
-          if (n0.y > nN.y + 0.12 || dot(n0, sunDirInView) > dot(nN, sunDirInView) + 0.14) {
-            convexHighlight = true;
+
+        // t3ssel8r-style directional normal edge indicator (clean 1px sunward convex bevels & subtle concave creases)
+        if (abs(dDiff) < depthThresh * 1.15) {
+          float convexity = dot(nN.xy - n0.xy, dirs[i]);
+          float nDot = dot(n0, nN);
+          float sunDotN = dot(nN, sunDirInView);
+          if (nDot < 0.78) {
+            if (convexity > 0.34 && (sunDot0 > sunDotN + 0.08 || n0.y > nN.y + 0.16)) {
+              float cAmt = clamp((convexity - 0.34) / 0.55, 0.0, 1.0);
+              convexStrength = max(convexStrength, cAmt);
+            } else if (convexity < -0.42 && dDiff > -depthThresh * 0.6) {
+              float vAmt = clamp((-convexity - 0.42) / 0.55, 0.0, 1.0);
+              concaveStrength = max(concaveStrength, vAmt);
+            }
           }
         }
       }
@@ -112,17 +136,20 @@ const OutlineGradeShader = {
       }
 
       vec3 c = texture2D(tDiffuse, safeUv(uv)).rgb;
-      bool facesSun = dot(n0, sunDirInView) > 0.15;
+      bool facesSun = sunDot0 > 0.14;
 
-      // Crisp pixel-art edge treatment matching full-20.png:
-      // 1) Sunward convex bevel highlight (lightens step edges, roofs, boulders)
-      // 2) Delicate dark separation on outer silhouettes (gentle, never muddy!)
-      if (!foliageHere && !adjacentFoliage && convexHighlight && facesSun) {
-        c = mix(c, min(c * 1.24 + vec3(0.03), vec3(1.0)), 0.78);
+      // Crisp hand-crafted pixel-art edge treatment:
+      // 1) 1px sunward convex bevel highlight (steps, stone blocks, roofs, rims)
+      // 2) Delicate slope-aware dark outer silhouette
+      // 3) Subtle cool inner crease where walls/floors meet
+      if (!foliageHere && !adjacentFoliage && convexStrength > 0.05 && facesSun) {
+        c = mix(c, min(c * 1.24 + vec3(0.03), vec3(1.0)), 0.76 * convexStrength);
       } else if (foliageSilhouette) {
-        c = mix(c * 0.78, outlineColor, 0.20);
-      } else if (!foliageHere && !adjacentFoliage && depthEdge) {
-        c = mix(c * 0.72, outlineColor, 0.28);
+        c = mix(c, mix(c * 0.78, outlineColor, 0.22), max(depthEdgeStrength, 0.75));
+      } else if (!foliageHere && !adjacentFoliage && depthEdgeStrength > 0.05) {
+        c = mix(c, mix(c * 0.72, outlineColor, 0.30), depthEdgeStrength);
+      } else if (!foliageHere && !adjacentFoliage && concaveStrength > 0.05) {
+        c = mix(c, mix(c * 0.84, outlineColor, 0.22), 0.72 * concaveStrength);
       }
 
       // Clean warm time-of-day grade (slight saturation pop & warm lift)
@@ -266,8 +293,9 @@ export class RendererPipeline {
       const dpr = window.devicePixelRatio || 1;
       const devW = Math.round(innerWidth * dpr);
       const devH = Math.round(innerHeight * dpr);
-      // Target ~256 art rows on desktop, ~176 rows on mobile (crisper pixel-art & ~50% less mobile GPU fill so audio stays silky!)
-      const targetRows = IS_MOBILE ? 176 : 256;
+      // Target 360 art rows on desktop (exact 640x360 integer-scales 2x/3x/4x/6x on 720p/1080p/1440p/4K),
+      // 184 rows on mobile so GPU & audio stay silky-smooth.
+      const targetRows = IS_MOBILE ? 184 : 360;
       const scale = Math.max(2, Math.round(devH / targetRows));
       this.px = scale / dpr;
       this.w = Math.max(1, Math.ceil(devW / scale));
@@ -737,10 +765,11 @@ export class CameraRig {
     const ky = ease(dt, seated ? 0.42 : 0.16);
     const kz = ease(dt, 0.14);
     this.target.lerp(this.desiredTarget, kt);
-    this.viewHeight = lerp(this.viewHeight, this.desiredHeight, ky);
-    this.pitch = lerp(this.pitch, this.desiredPitch, ky);
-    this.userZoom = lerp(this.userZoom, this.desiredUserZoom, kz);
-    this.yaw = easeAngle(this.yaw, this.desiredYaw + this.dragYaw, ky);
+    this.viewHeight = Math.abs(this.viewHeight - this.desiredHeight) < 1e-3 ? this.desiredHeight : lerp(this.viewHeight, this.desiredHeight, ky);
+    this.pitch = Math.abs(this.pitch - this.desiredPitch) < 1e-4 ? this.desiredPitch : lerp(this.pitch, this.desiredPitch, ky);
+    this.userZoom = Math.abs(this.userZoom - this.desiredUserZoom) < 1e-4 ? this.desiredUserZoom : lerp(this.userZoom, this.desiredUserZoom, kz);
+    const targetYaw = this.desiredYaw + this.dragYaw;
+    this.yaw = Math.abs(Math.atan2(Math.sin(targetYaw - this.yaw), Math.cos(targetYaw - this.yaw))) < 1e-4 ? targetYaw : easeAngle(this.yaw, targetYaw, ky);
     this.applyCamera();
   }
 
@@ -803,24 +832,21 @@ export class CameraRig {
     }
 
     if (w.kind === 'road') {
-      // Road walk: wide scenic following view, user's 360° dragYaw & dragPitch stay completely free!
-      const roadT = lerp(w.from, w.dest, e);
-      const walkYaw = roadYaw(this.world.road, roadT);
+      // Road walk: locked three-quarter yaw during straight walking so texel-snapping stays rock-solid with zero pixel crawl!
       const appView = this.world.approachViews?.[w.to];
+      const walkYaw = appView?.yaw ?? 0.36;
       const settle = smooth(clamp((p - 0.78) / 0.22, 0, 1));
       const baseFollow = V(pos.x, pos.y + 0.9, pos.z);
       this.desiredTarget.copy(baseFollow).lerp(appView ? appView.target : baseFollow, settle);
-      this.desiredYaw = appView ? easeAngle(walkYaw, appView.yaw, settle) : walkYaw;
+      this.desiredYaw = walkYaw;
       this.desiredHeight = lerp(12.8, appView?.viewHeight ?? 12.2, settle);
       this.desiredPitch = lerp(WALK_PITCH, appView?.pitch ?? WALK_PITCH, settle);
     } else {
       // Entering a stop (or full walk): smoothly frame into the stop's intimate diorama view!
       const destView = this.world.stopViews[w.to];
       const settle = w.kind === 'enter' ? smooth(p) : smooth(clamp((p - 0.72) / 0.28, 0, 1));
-      const roadT = lerp(w.from, w.dest, e);
-      const walkYaw = roadYaw(this.world.road, roadT);
       this.desiredTarget.set(pos.x, pos.y + 0.85, pos.z).lerp(destView.target, settle);
-      this.desiredYaw = easeAngle(walkYaw, destView.yaw ?? 0.36, settle);
+      this.desiredYaw = easeAngle(this.desiredYaw, destView.yaw ?? 0.36, settle);
       this.desiredHeight = lerp(12.2, destView.viewHeight ?? 8.5, settle);
       this.desiredPitch = lerp(WALK_PITCH, destView.pitch ?? CLOSE_PITCH, settle);
     }
@@ -856,9 +882,9 @@ export class CameraRig {
     const k = ease(dt, walking ? 0.48 : 0.38);
     const zk = ease(dt, 0.14);
     this.target.lerp(this.desiredTarget, k);
-    this.viewHeight = lerp(this.viewHeight, this.desiredHeight, k);
-    this.pitch = lerp(this.pitch, this.desiredPitch, k);
-    this.userZoom = lerp(this.userZoom, this.desiredUserZoom, zk);
+    this.viewHeight = Math.abs(this.viewHeight - this.desiredHeight) < 1e-3 ? this.desiredHeight : lerp(this.viewHeight, this.desiredHeight, k);
+    this.pitch = Math.abs(this.pitch - this.desiredPitch) < 1e-4 ? this.desiredPitch : lerp(this.pitch, this.desiredPitch, k);
+    this.userZoom = Math.abs(this.userZoom - this.desiredUserZoom) < 1e-4 ? this.desiredUserZoom : lerp(this.userZoom, this.desiredUserZoom, zk);
     if (this.dragEase) {
       this.dragEase.time += dt;
       const p = clamp(this.dragEase.time / 0.85, 0, 1);
@@ -867,10 +893,10 @@ export class CameraRig {
       this.dragPitch = this.dragEase.fromPitch * inv;
       if (p >= 1) this.dragEase = null;
     }
-    // Gentle scenic sway only while walking when the player hasn't manually looked around
-    const orbit = walking && !this.fixed && Math.abs(this.dragYaw) < 0.02 ? Math.sin(this.time * 0.14) * 0.09 : 0;
-    const desired = this.desiredYaw + orbit + this.dragYaw;
-    this.yaw = easeAngle(this.yaw, desired, k);
+    // Keep camera yaw strictly locked to pixel axes (no sinusoidal orbit sway) so texel-snapping eliminates pixel crawl!
+    const desired = this.desiredYaw + this.dragYaw;
+    const yawDelta = Math.atan2(Math.sin(desired - this.yaw), Math.cos(desired - this.yaw));
+    this.yaw = Math.abs(yawDelta) < 1e-4 ? desired : this.yaw + yawDelta * k;
   }
 
   adjustZoom(factor) {

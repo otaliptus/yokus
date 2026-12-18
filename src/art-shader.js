@@ -33,17 +33,19 @@ export function compileToonArt(shader, opts = {}) {
     shader.uniforms.yokusMossColor = { value: mossColor };
   }
 
-  // Pass world position & world normal for quantized point-light and mossy-top shading
+  // Pass world position, stable object-local position (for zero-swim surface grain), and world normal
   shader.vertexShader =
-    `varying vec3 vYokusWorldPos;\nvarying vec3 vYokusWorldNormal;\n` + shader.vertexShader;
+    `varying vec3 vYokusWorldPos;\nvarying vec3 vYokusLocalPos;\nvarying vec3 vYokusWorldNormal;\n` +
+    shader.vertexShader;
   shader.vertexShader = shader.vertexShader.replace(
     '#include <worldpos_vertex>',
     `#include <worldpos_vertex>
-    vec4 yokusWp = vec4( transformed, 1.0 );
+    vec4 yokusLp = vec4( transformed, 1.0 );
     #ifdef USE_INSTANCING
-      yokusWp = instanceMatrix * yokusWp;
+      yokusLp = instanceMatrix * yokusLp;
     #endif
-    yokusWp = modelMatrix * yokusWp;
+    vYokusLocalPos = yokusLp.xyz;
+    vec4 yokusWp = modelMatrix * yokusLp;
     vYokusWorldPos = yokusWp.xyz;
     vec3 yokusWn = objectNormal;
     #ifdef USE_INSTANCING
@@ -79,8 +81,18 @@ export function compileToonArt(shader, opts = {}) {
      uniform float yokusWarmRange;
      ${moss ? 'uniform vec3 yokusMossColor;' : ''}
      varying vec3 vYokusWorldPos;
+     varying vec3 vYokusLocalPos;
      varying vec3 vYokusWorldNormal;
-     float yokusHash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }\n` +
+     float yokusHash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+     float yokusHash3(vec3 p){ return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
+     float yokusBayer4(vec2 p){
+       vec2 q = mod(floor(p), 4.0);
+       vec2 q2 = mod(q, 2.0);
+       vec2 q1 = floor(q * 0.5);
+       float fine = mod(q2.x * 2.0 + q2.y * 3.0, 4.0);
+       float coarse = mod(q1.x * 2.0 + q1.y * 3.0, 4.0);
+       return (fine * 4.0 + coarse + 0.5) / 16.0;
+     }\n` +
     shader.fragmentShader;
 
   const mossSnippet = moss
@@ -94,18 +106,28 @@ export function compileToonArt(shader, opts = {}) {
     `#include <lights_fragment_begin>
     vec3 yokusAlbedo = diffuseColor.rgb;
     ${mossSnippet}
+    // Subtle object-local pixel-art surface grain (sticks to moving figures & static stone/plaster with zero swim!)
+    vec3 yokusCell = floor(vYokusLocalPos * 9.0 + 0.02);
+    float yokusGrainRaw = yokusHash3(yokusCell);
+    float yokusGrain = yokusGrainRaw > 0.74 ? 1.022 : (yokusGrainRaw < 0.22 ? 0.978 : 1.0);
+    yokusAlbedo *= yokusGrain;
+
     float yokusRawLight = max(dot(directionalLights[0].color, vec3(0.3333)), 0.0001);
     float yokusVisible = smoothstep(0.05, 0.28, dot(directLight.color, vec3(0.3333)) / yokusRawLight);
     float yokusNdotL = dot(geometryNormal, directLight.direction);
-    // Clean 3-band toon separation (shadow / mid / sunlit)
-    float yokusLitBand = yokusNdotL > 0.30 ? 1.0 : (yokusNdotL > -0.06 ? 0.5 : 0.0);
+    // Clean 3-band toon separation with tight 1-pixel 4x4 Bayer dithering on curved transitions (keeps flat walls clean!)
+    float yokusDither = (yokusBayer4(gl_FragCoord.xy) - 0.5) * 0.042;
+    float yokusLitBand = (yokusNdotL + yokusDither) > 0.30 ? 1.0 : ((yokusNdotL + yokusDither) > -0.06 ? 0.5 : 0.0);
     float lightBand = yokusLitBand * yokusVisible;
     // Colors are already converted to linear space by THREE.Color — use directly
-    // so cool violet-blue shadows stay airy and luminous (like full-20.png), never crushed black!
+    // so cool violet-blue shadows stay airy and luminous, never crushed black!
     vec3 yokusBands = lightBand > 0.75 ? yokusSunColor : (lightBand > 0.25 ? yokusMidColor : yokusShadowTint);
+    if (lightBand > 0.75 && vYokusWorldNormal.y > 0.65) {
+      yokusBands *= vec3(1.025, 1.011, 0.980);
+    }
     vec3 yokusFinal = yokusAlbedo * yokusBands;
 
-    // Quantized 3-step warm point-light contribution (cozy flickering tandır fire glow)
+    // Quantized 3-step warm point-light with fine 1-art-pixel 4x4 Bayer dithering (velvety glow, zero flat rings!)
     if (yokusWarmIntensity > 0.001) {
       vec3 toFire = yokusWarmPos - vYokusWorldPos;
       float dist = length(toFire);
@@ -115,7 +137,9 @@ export function compileToonArt(shader, opts = {}) {
         atten = atten * atten;
         float ndl = max(dot(normalize(vYokusWorldNormal), L), 0.25);
         float rawWarm = atten * ndl * yokusWarmIntensity;
-        float qWarm = rawWarm > 0.55 ? 0.92 : (rawWarm > 0.24 ? 0.50 : (rawWarm > 0.09 ? 0.22 : 0.0));
+        float fireBayer = (yokusBayer4(gl_FragCoord.xy) - 0.5) * 0.085;
+        float wVal = rawWarm + fireBayer;
+        float qWarm = wVal > 0.54 ? 0.92 : (wVal > 0.24 ? 0.50 : (wVal > 0.09 ? 0.22 : 0.0));
         yokusFinal += yokusAlbedo * yokusWarmColor * qWarm * 0.85;
       }
     }`
@@ -133,6 +157,6 @@ export function applyToonShader(material, opts = {}) {
   material.userData.artWind = wind;
   material.userData.artMoss = moss;
   material.onBeforeCompile = (shader) => compileToonArt(shader, { wind, moss });
-  material.customProgramCacheKey = () => `yokus-toon-v3-${wind}-${moss ? 'm' : 'n'}`;
+  material.customProgramCacheKey = () => `yokus-toon-v4-${wind}-${moss ? 'm' : 'n'}`;
   return material;
 }

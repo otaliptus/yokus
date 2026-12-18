@@ -199,7 +199,9 @@ body {
 #freekick-btn,
 #tea-btn,
 #bread-btn,
-#fk-exit-btn {
+#fk-exit-btn,
+#fk-menu-btn,
+#menu-return-btn {
   padding: 10px 20px;
   border: 1px solid rgba(255, 244, 214, 0.55);
   border-radius: 999px;
@@ -217,7 +219,9 @@ body {
 #freekick-btn:hover,
 #tea-btn:hover,
 #bread-btn:hover,
-#fk-exit-btn:hover {
+#fk-exit-btn:hover,
+#fk-menu-btn:hover,
+#menu-return-btn:hover {
   background: rgba(44, 34, 52, 0.86);
   border-color: rgba(255, 232, 168, 0.9);
 }
@@ -258,10 +262,33 @@ body {
 }
 
 #fk-exit-btn,
+#fk-menu-btn,
 #roam-act-btn {
   padding: 6px 12px;
   font-size: 10px;
   letter-spacing: 0.16em;
+}
+
+#fk-menu-btn[hidden] {
+  display: none;
+}
+
+#menu-return-btn {
+  position: fixed;
+  top: max(18px, env(safe-area-inset-top, 18px));
+  right: max(18px, env(safe-area-inset-right, 18px));
+  padding: 8px 14px;
+  font-size: 10px;
+  letter-spacing: 0.18em;
+  opacity: 0;
+  pointer-events: none;
+  z-index: 6;
+  transition: opacity 0.35s ease, background 0.2s ease, border-color 0.2s ease;
+}
+
+#menu-return-btn.visible {
+  opacity: 0.92;
+  pointer-events: auto;
 }
 
 #roam-act-btn {

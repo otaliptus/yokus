@@ -177,8 +177,9 @@ export class World {
     const gy = ground(x, z);
     const g = new THREE.Group();
     g.position.set(x, gy, z);
-    const main = mesh(new THREE.CylinderGeometry(r * 0.86, r * 1.06, h, 8), C.stoneMid, 0.04, mossyStoneMat);
-    main.position.y = h * 0.5;
+    const embed = 0.38;
+    const main = mesh(new THREE.CylinderGeometry(r * 0.86, r * 1.12, h + embed, 8), C.stoneMid, 0.04, mossyStoneMat);
+    main.position.y = (h - embed) * 0.5;
     main.rotation.y = (x * 1.7 + z * 0.9) % 6.28;
     g.add(main);
     const cap = mesh(new THREE.CylinderGeometry(r * 0.82, r * 0.9, 0.1, 8), C.stoneLight, 0.03, mossyStoneMat);
@@ -448,7 +449,7 @@ export class World {
 
     this.sun = new THREE.DirectionalLight('#ffffff', 1.0);
     this.sun.castShadow = true;
-    const shadowRes = IS_MOBILE ? 512 : 1024;
+    const shadowRes = IS_MOBILE ? 512 : 2048;
     this.sun.shadow.mapSize.set(shadowRes, shadowRes);
     this.sun.shadow.camera.left = -22;
     this.sun.shadow.camera.right = 22;
@@ -614,8 +615,9 @@ export class World {
       [5.5, -41.5, 4, 1.1, 0.85],
     ];
     for (const [bx, bz, cnt, sp, sc] of boulderSpots) {
-      const cl = makeBoulderCluster(this.rng, cnt, sp, sc);
-      cl.position.set(bx, ground(bx, bz), bz);
+      const by = ground(bx, bz);
+      const cl = makeBoulderCluster(this.rng, cnt, sp, sc, bx, bz, by);
+      cl.position.set(bx, by, bz);
       this.village.add(cl);
     }
 
@@ -1674,7 +1676,7 @@ export class World {
     ]) {
       const rz = riverCenterZ(rx) + rzOff;
       const cl = makeBoulderCluster(this.rng, 3, 0.75, 0.8);
-      cl.position.set(rx, wy - 0.08, rz);
+      cl.position.set(rx, wy - 0.24, rz);
       this.scene.add(cl);
       for (let s = 0; s < 3; s++) {
         const fm = place(box(0.55 - s * 0.12, 0.02, 0.14, C.foam), rx + 0.52 + s * 0.28, wy + 0.03, rz + s * 0.12, this.scene);
@@ -1894,64 +1896,78 @@ export class World {
     this.scene.add(this.oven);
     this.addObstacleCircle(cx + 0.3, cz - 0.65, 1.35);
 
-    // Fieldstone hearth base ring + raised stone apron
-    place(cyl(1.22, 1.36, 0.34, C.stoneMid, 12), 0, 0.17, 0, this.oven);
-    for (let i = 0; i < 8; i++) {
-      const a = (i / 8) * Math.PI * 2;
-      place(sphere(0.18, i % 2 ? C.stoneLight : C.stoneDark, 0), Math.cos(a) * 1.24, 0.14, Math.sin(a) * 1.24, this.oven).scale.set(1.2, 0.65, 1.1);
+    // Fieldstone hearth base ring + raised stone apron (firmly embedded in courtyard ground)
+    place(cyl(1.22, 1.38, 0.38, C.stoneMid, 12), 0, 0.16, 0, this.oven);
+    for (let i = 0; i < 10; i++) {
+      const a = (i / 10) * Math.PI * 2;
+      place(sphere(0.18, i % 2 ? C.stoneLight : C.stoneDark, 0), Math.cos(a) * 1.24, 0.11, Math.sin(a) * 1.24, this.oven).scale.set(1.25, 0.65, 1.15);
     }
-    // Sculpted hand-plastered clay tandır body + lower air draft vent (kül deliği) with embers!
-    place(cyl(0.92, 1.15, 0.84, '#bd8958', 14), 0, 0.72, 0, this.oven);
-    place(box(0.32, 0.24, 0.16, '#261a14'), -0.82, 0.42, 0.72, this.oven).rotation.y = -0.75;
-    const ventGlow = place(box(0.22, 0.14, 0.08, '#ff8e2b'), -0.8, 0.4, 0.7, this.oven);
-    ventGlow.rotation.y = -0.75;
-    ventGlow.material = new THREE.MeshBasicMaterial({ color: '#ff9632' });
+    // Sculpted hand-plastered clay tandır body + recessed stone-framed lower air draft vent (kül deliği) with visible glowing embers!
+    place(cyl(0.92, 1.15, 0.86, '#bd8958', 14), 0, 0.72, 0, this.oven);
+    const ventGroup = new THREE.Group();
+    ventGroup.position.set(0.46, 0.28, 1.05);
+    ventGroup.rotation.y = Math.atan2(0.46, 1.05);
+    place(box(0.42, 0.3, 0.16, C.stoneDark), 0, 0.02, 0, ventGroup);
+    place(box(0.46, 0.08, 0.2, C.stoneLight), 0, 0.19, 0.01, ventGroup);
+    place(box(0.26, 0.2, 0.08, '#201510'), 0, -0.01, 0.06, ventGroup);
+    const ventGlow = place(box(0.22, 0.11, 0.05, '#ff8e2b'), 0, -0.04, 0.105, ventGroup);
+    ventGlow.material = new THREE.MeshBasicMaterial({ color: '#ff9c34' });
+    this.oven.add(ventGroup);
 
     // Soot-darkened clay rim collar
     const lip = place(mesh(new THREE.TorusGeometry(0.84, 0.14, 7, 14), '#9e693c', 0.03), 0, 1.14, 0, this.oven);
     lip.rotation.x = Math.PI / 2;
-    const sootRim = place(mesh(new THREE.TorusGeometry(0.76, 0.06, 6, 14), '#4c3426', 0.02), 0, 1.18, 0, this.oven);
+    const sootRim = place(mesh(new THREE.TorusGeometry(0.75, 0.065, 6, 14), '#4a3224', 0.02), 0, 1.18, 0, this.oven);
     sootRim.rotation.x = Math.PI / 2;
 
-    // Deep charred pit interior, glowing ember bed & dancing flame core!
-    place(cyl(0.76, 0.68, 0.08, '#291c18', 12), 0, 1.04, 0, this.oven);
-    this.fire = place(sphere(0.46, '#ff9836', 1), 0, 1.08, 0, this.oven);
-    this.fire.scale.set(1.1, 0.45, 1.1);
-    this.fire.material = new THREE.MeshBasicMaterial({ color: '#ffae38' });
-    this.fireInner = place(sphere(0.28, '#fff2b0', 0), 0, 1.18, 0.04, this.oven);
-    this.fireInner.material = new THREE.MeshBasicMaterial({ color: '#fff2b8' });
+    // Deep charred pit interior, glowing ember bed & sculpted dancing flames seated cleanly INSIDE the mouth!
+    place(cyl(0.74, 0.66, 0.18, '#261814', 12), 0, 0.94, 0, this.oven);
+    const coalBed = place(cyl(0.46, 0.5, 0.06, '#b83612', 10), 0, 1.03, 0, this.oven);
+    coalBed.material = new THREE.MeshBasicMaterial({ color: '#c43b14' });
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2 + 0.3;
+      const emb = place(sphere(0.08, '#ff7622', 0), Math.cos(a) * 0.32, 1.05, Math.sin(a) * 0.32, this.oven);
+      emb.scale.set(1.2, 0.5, 1.0);
+      emb.material = new THREE.MeshBasicMaterial({ color: i % 2 ? '#ff6c1e' : '#ff942e' });
+    }
+    this.fire = place(mesh(new THREE.ConeGeometry(0.25, 0.34, 7), '#ff942e'), 0, 1.16, 0, this.oven);
+    this.fire.material = new THREE.MeshBasicMaterial({ color: '#ff982e' });
+    this.fireInner = place(mesh(new THREE.ConeGeometry(0.14, 0.24, 6), '#fff0a6'), 0.02, 1.15, 0.02, this.oven);
+    this.fireInner.material = new THREE.MeshBasicMaterial({ color: '#ffef9c' });
 
-    // 2 freshly slapped flatbreads baking on the curved inner hot clay wall!
+    // 2 freshly slapped flatbreads baking cleanly on the curved inner hot clay wall!
     const breadMat = flatbreadMaterial();
     for (const [ang, hOff] of [
-      [-0.65, 1.07],
-      [2.15, 1.06],
+      [-0.75, 1.11],
+      [2.15, 1.1],
     ]) {
-      const wallLoaf = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.19, 0.035, 10), breadMat);
-      wallLoaf.position.set(Math.cos(ang) * 0.66, hOff, Math.sin(ang) * 0.66);
-      wallLoaf.rotation.z = Math.cos(ang) * 1.15;
-      wallLoaf.rotation.x = -Math.sin(ang) * 1.15;
+      const wallLoaf = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.17, 0.032, 10), breadMat);
+      wallLoaf.position.set(Math.cos(ang) * 0.62, hOff, Math.sin(ang) * 0.62);
+      wallLoaf.rotation.z = Math.cos(ang) * 1.12;
+      wallLoaf.rotation.x = -Math.sin(ang) * 1.12;
       this.oven.add(wallLoaf);
     }
 
-    // Iron tandır hook (eğsi) leaning neatly on front-right of clay oven (clear of aunt!) + woven rapata pad!
-    this.oven.add(beamBetween(V(0.62, 1.24, 0.72), V(0.88, 0.04, 1.06), 0.018, C.dark));
-    const rapata = place(sphere(0.17, C.cream, 1), 0.52, 1.16, 0.72, this.oven);
-    rapata.scale.set(1.05, 0.38, 1.05);
-    place(box(0.22, 0.04, 0.06, C.kilimRed), 0.52, 1.2, 0.72, this.oven);
+    // Iron tandır hook (eğsi) leaning cleanly outside the stone hearth on front-right (zero clipping!)
+    this.oven.add(beamBetween(V(0.76, 1.24, 0.72), V(1.18, 0.03, 1.14), 0.018, C.dark));
+    this.oven.add(beamBetween(V(0.76, 1.24, 0.72), V(0.68, 1.28, 0.65), 0.016, C.dark));
 
-    // Authentic hammered sheet-iron tandır lid (tandır kapağı / sac kapak) with forged handle perched half-ajar on the back rim!
+    // Authentic hammered sheet-iron tandır lid (sac kapak) leaning cleanly on the ground against the back-left side of the oven (zero wall clipping!)
+    const lidR = 0.64;
+    const lidTilt = 0.24;
+    const lidAnchor = new THREE.Group();
+    lidAnchor.rotation.y = -2.35; // Back-left side of oven
     this.tandirLid = new THREE.Group();
-    this.tandirLid.position.set(-0.34, 1.24, -0.44);
-    this.tandirLid.rotation.set(0.24, 0.35, 0.16);
-    place(cyl(0.8, 0.86, 0.055, '#474342', 16), 0, 0, 0, this.tandirLid);
-    const lidRim = place(mesh(new THREE.TorusGeometry(0.84, 0.028, 6, 16), '#353132', 0.01), 0, -0.01, 0, this.tandirLid);
+    this.tandirLid.position.set(0, 0.03 + lidR * Math.cos(lidTilt), 1.44 - lidR * Math.sin(lidTilt));
+    this.tandirLid.rotation.x = Math.PI * 0.5 - lidTilt;
+    place(cyl(lidR - 0.03, lidR, 0.045, '#474342', 16), 0, 0, 0, this.tandirLid);
+    const lidRim = place(mesh(new THREE.TorusGeometry(lidR, 0.024, 6, 16), '#353132', 0.01), 0, -0.008, 0, this.tandirLid);
     lidRim.rotation.x = Math.PI / 2;
-    // Crossed forged-iron strap ribs + curved top handle loop
-    place(box(1.48, 0.028, 0.075, '#332f30'), 0, 0.036, 0, this.tandirLid);
-    place(box(0.075, 0.028, 1.48, '#332f30'), 0, 0.036, 0, this.tandirLid);
-    place(mesh(new THREE.TorusGeometry(0.14, 0.022, 6, 12, Math.PI), '#2c2829'), 0, 0.04, 0, this.tandirLid);
-    this.oven.add(this.tandirLid);
+    place(box(lidR * 1.85, 0.024, 0.065, '#332f30'), 0, 0.03, 0, this.tandirLid);
+    place(box(0.065, 0.024, lidR * 1.85, '#332f30'), 0, 0.03, 0, this.tandirLid);
+    place(mesh(new THREE.TorusGeometry(0.11, 0.018, 6, 12, Math.PI), '#2c2829'), 0, 0.034, 0, this.tandirLid);
+    lidAnchor.add(this.tandirLid);
+    this.oven.add(lidAnchor);
 
     // Position the REAL toon shader point light right above the glowing tandır mouth!
     warmLightPos.set(cx + 0.3, y + 1.5, cz - 0.65);
@@ -2000,6 +2016,10 @@ export class World {
       const ball = place(sphere(0.085, '#f6edd8', 1), knX + dx, y + 0.305, knZ + dz, this.scene);
       ball.scale.set(1.15, 0.72, 1.1);
     }
+    // Woven Anatolian bread-slapping cushion (rapata) resting cleanly on the yer sofrası!
+    const rapata = place(sphere(0.15, C.cream, 1), knX - 0.34, y + 0.31, knZ + 0.24, this.scene);
+    rapata.scale.set(1.05, 0.38, 1.05);
+    place(box(0.2, 0.035, 0.055, C.kilimRed), knX - 0.34, y + 0.345, knZ + 0.24, this.scene);
     this.addObstacleCircle(knX, knZ, 0.72);
 
     // Cloth-draped wooden table moved CLEANLY to the west-north side (zero collision with player or gate!)
@@ -2242,10 +2262,10 @@ export class World {
       makeGeraniumTin(this.house, fx, fy, fz, sc);
     }
 
-    // Low dry-stone courtyard walls (framed cleanly in front so cats have generous breathing room)
-    dryStoneWall(this.house, -3.9, 8.2, 4.2, 'x', 0.54, this.rng);
+    // Low dry-stone courtyard walls resting firmly on the stone courtyard slab (zero floating!)
+    dryStoneWall(this.house, -3.9, 8.2, 4.2, 'x', 0.54, this.rng, 0.05);
     this.addObstacleBox(-3.9, -39.8, 4.3, 0.6);
-    dryStoneWall(this.house, 3.9, 8.2, 4.2, 'x', 0.54, this.rng);
+    dryStoneWall(this.house, 3.9, 8.2, 4.2, 'x', 0.54, this.rng, 0.05);
     this.addObstacleBox(3.9, -39.8, 4.3, 0.6);
 
     // 3 charming distinct cats lounging on the sunlit steps & yard!
@@ -3219,7 +3239,9 @@ export class World {
     );
     if (game.rig.target) target.copy(game.rig.target);
     else target.set(0, 0, 0);
-    const extent = Math.max(11, (game.rig.viewHeight || 13) * 1.15);
+    // Quantize shadow frustum extent to discrete 4m steps so shadow texel scale stays rock-solid during walks & zooms
+    const rawExtent = Math.max(12, (game.rig.viewHeight || 13) * 1.15);
+    const extent = Math.ceil(rawExtent / 4) * 4;
     const sc = this.sun.shadow.camera;
     if (Math.abs(sc.right - extent) > 0.01) {
       sc.left = -extent;
@@ -3441,8 +3463,8 @@ export class World {
         }
       }
       this.smoke.geometry.attributes.position.needsUpdate = true;
-      this.fire.scale.set(1.1 + Math.sin(this.time * 9) * 0.08, 0.45 + Math.sin(this.time * 13) * 0.1, 1.1);
-      this.fireInner.scale.setScalar(0.85 + Math.sin(this.time * 17) * 0.18);
+      this.fire.scale.set(1.0 + Math.sin(this.time * 9) * 0.08, 0.92 + Math.sin(this.time * 13) * 0.16, 1.0 + Math.cos(this.time * 10) * 0.08);
+      this.fireInner.scale.set(0.95 + Math.sin(this.time * 15) * 0.1, 0.88 + Math.sin(this.time * 17) * 0.2, 0.95 + Math.cos(this.time * 14) * 0.1);
     }
 
     // Warm rising steam right above the fresh flatbread when held at Stop 4!

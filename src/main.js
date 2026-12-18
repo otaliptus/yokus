@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { GameClock, mulberry32, STOP_NAMES, clamp, lerp, V, C, ground, isInRiver, IS_MOBILE } from './palette.js';
-import { setPose, faceFigure, faceFigureSmooth } from './figures.js';
+import { setPose, faceFigure, faceFigureSmooth, setHeadTarget } from './figures.js';
 import { RendererPipeline, CameraRig, InteractionSystem, AudioManager, MusicManager } from './engine.js';
 import { World } from './world.js';
 import { StopDirector } from './stops.js';
@@ -43,6 +43,8 @@ class YokusGame {
       fkScore: document.querySelector('#fk-score'),
       roamActBtn: document.querySelector('#roam-act-btn'),
       fkExit: document.querySelector('#fk-exit-btn'),
+      fkMenu: document.querySelector('#fk-menu-btn'),
+      menuReturn: document.querySelector('#menu-return-btn'),
       mobileRoamBtns: document.querySelector('#mobile-roam-btns'),
       mobileJumpBtn: document.querySelector('#mobile-jump-btn'),
       mobileClimbBtn: document.querySelector('#mobile-climb-btn'),
@@ -116,6 +118,7 @@ class YokusGame {
     };
     this.hasTouchInput = IS_MOBILE || (typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches);
     this.roamReturnPos = null;
+    this.menuUnlocked = this.readCompleted();
 
     this.lastFrame = performance.now();
     this.fps = 60;
@@ -150,6 +153,7 @@ class YokusGame {
       e.stopPropagation();
       this.triggerAutoClimbMinaret();
     });
+    this.ui.fkExit?.addEventListener('pointerdown', (e) => e.stopPropagation());
     this.ui.fkExit?.addEventListener('click', () => {
       if (this.roamReturnPos && this.state.mode !== 'freeroam') {
         const ret = this.roamReturnPos.clone();
@@ -159,6 +163,10 @@ class YokusGame {
         this.returnToDuskPanorama();
       }
     });
+    this.ui.fkMenu?.addEventListener('pointerdown', (e) => e.stopPropagation());
+    this.ui.fkMenu?.addEventListener('click', () => this.returnToDuskPanorama());
+    this.ui.menuReturn?.addEventListener('pointerdown', (e) => e.stopPropagation());
+    this.ui.menuReturn?.addEventListener('click', () => this.returnToDuskPanorama());
     addEventListener('resize', () => {
       if (this.rig.fixed) {
         this.rig.setFixed(this.world.finalView.position, this.world.finalView.target, 44.0);
@@ -182,6 +190,20 @@ class YokusGame {
     } catch {
       return 0;
     }
+  }
+
+  readCompleted() {
+    try {
+      return localStorage.getItem('yokus.completed') === '1';
+    } catch {
+      return false;
+    }
+  }
+
+  syncMenuReturnUi() {
+    const hudOn = !!this.ui.fkHud?.classList.contains('visible');
+    const show = !!(this.started && this.menuUnlocked && this.state.mode !== 'final' && !hudOn);
+    this.ui.menuReturn?.classList.toggle('visible', show);
   }
 
   save(n) {
@@ -209,9 +231,13 @@ class YokusGame {
       this.enterStop(n);
     }
     this.interactions.lastInput = this.time;
+    this.syncMenuReturnUi();
   }
 
   restart() {
+    this.menuUnlocked = true;
+    this.stops.stopChat();
+    setHeadTarget(this.player, null);
     this.stops.resetAll();
     this.freeroam.active = false;
     this.freeroam.vx = 0;
@@ -245,6 +271,7 @@ class YokusGame {
     this.rig.snapToStop(0, true);
     this.music.setStop('arrival');
     this.save(0);
+    this.syncMenuReturnUi();
   }
 
   startUnlimitedFreeKicks(fromRoam = false) {
@@ -268,6 +295,7 @@ class YokusGame {
     this.rig.snapToStop(2, true);
     this.updateModeHud();
     this.ui.fkHud?.classList.add('visible');
+    this.syncMenuReturnUi();
   }
 
   startUnlimitedTea(fromRoam = false) {
@@ -290,6 +318,7 @@ class YokusGame {
     this.rig.snapToStop(1, true);
     this.updateModeHud();
     this.ui.fkHud?.classList.add('visible');
+    this.syncMenuReturnUi();
   }
 
   startUnlimitedFishing(fromRoam = false) {
@@ -322,6 +351,7 @@ class YokusGame {
     this.player.userData.actionUntil = Infinity;
     this.updateModeHud();
     this.ui.fkHud?.classList.add('visible');
+    this.syncMenuReturnUi();
   }
 
   startUnlimitedBread(fromRoam = false) {
@@ -344,12 +374,15 @@ class YokusGame {
     this.rig.snapToStop(4, true);
     this.updateModeHud();
     this.ui.fkHud?.classList.add('visible');
+    this.syncMenuReturnUi();
   }
 
   startFreeRoam(returnPos = null) {
     if (!this.started) this.begin();
     document.activeElement?.blur?.();
     this.roamReturnPos = null;
+    this.stops.stopChat();
+    setHeadTarget(this.player, null);
     this.stops.resetAll();
     this.state.ended = false;
     this.state.white = 0;
@@ -454,6 +487,7 @@ class YokusGame {
     this.freeroam.nearMinaret = this.findNearMinaretMode();
     this.updateModeHud();
     this.ui.fkHud?.classList.add('visible');
+    this.syncMenuReturnUi();
   }
 
   noteTouchInput() {
@@ -881,6 +915,10 @@ class YokusGame {
   }
 
   returnToDuskPanorama() {
+    this.menuUnlocked = true;
+    this.stops.stopChat();
+    setHeadTarget(this.player, null);
+    this.stops.resetAll();
     this.football.unlimitedMode = false;
     this.tea.unlimitedMode = false;
     this.river.unlimitedMode = false;
@@ -900,8 +938,26 @@ class YokusGame {
     this.freeroam.autoClimb = null;
     this.freeroam.walkTarget = null;
     this.interactions.keys?.clear();
+    this.setMemory(false);
+    this.player.scale.setScalar(1);
+    const w = this.world;
+    w.memoryKids?.forEach((k) => (k.visible = false));
+    w.memoryWall?.forEach((k) => (k.visible = false));
+    if (w.memoryKeeper) w.memoryKeeper.visible = false;
+    if (w.footballChild) w.footballChild.visible = false;
+    if (w.riverChild) w.riverChild.visible = false;
+    if (w.breadChild) w.breadChild.visible = false;
+    if (w.breadBitePiece) w.breadBitePiece.visible = false;
+    if (w.servedGlass) w.servedGlass.visible = false;
+    if (w.friend) w.friend.visible = false;
+    if (w.selfChild) w.selfChild.visible = false;
+    if (w.dede) w.dede.visible = false;
+    if (w.openBook) w.openBook.visible = false;
+    if (w.youngAunt) w.youngAunt.visible = false;
+    if (w.aunt) w.aunt.visible = true;
     this.rig.setUserZoom(1.0);
     if (this.ui.roamActBtn) this.ui.roamActBtn.hidden = true;
+    if (this.ui.fkMenu) this.ui.fkMenu.hidden = true;
     this.ui.fkHud?.classList.remove('visible');
     this.ui.mobileRoamBtns?.classList.remove('visible');
     this.state.stop = 7;
@@ -912,16 +968,19 @@ class YokusGame {
     this.ui.endActions?.classList.add('visible');
     this.rig.setFixed(this.world.finalView.position, this.world.finalView.target, 44.0);
     this.music.setStop('ending');
+    this.syncMenuReturnUi();
   }
 
   updateModeHud() {
     if (!this.ui.fkScore) return;
     const actBtn = this.ui.roamActBtn;
     const exitBtn = this.ui.fkExit;
+    const menuBtn = this.ui.fkMenu;
     const mobBox = this.ui.mobileRoamBtns;
     const climbBtn = this.ui.mobileClimbBtn;
     if (this.state.mode === 'freeroam') {
-      if (exitBtn) exitBtn.textContent = 'back to dusk';
+      if (exitBtn) exitBtn.textContent = 'back to menu';
+      if (menuBtn) menuBtn.hidden = true;
       if (mobBox) mobBox.classList.toggle('visible', !!this.hasTouchInput);
       if (climbBtn) {
         const showClimb = !!this.hasTouchInput && !!this.freeroam.nearMinaret && !this.freeroam.autoClimb;
@@ -956,7 +1015,8 @@ class YokusGame {
       if (actBtn) actBtn.hidden = true;
       if (mobBox) mobBox.classList.remove('visible');
       if (climbBtn) climbBtn.hidden = true;
-      if (exitBtn) exitBtn.textContent = this.roamReturnPos ? 'back to roam' : 'back to dusk';
+      if (exitBtn) exitBtn.textContent = this.roamReturnPos ? 'back to roam' : 'back to menu';
+      if (menuBtn) menuBtn.hidden = !this.roamReturnPos;
       if (this.football.unlimitedMode) {
         const f = this.football;
         this.ui.fkScore.textContent = `goals ${f.goals} · streak ${f.streak}${f.bestStreak > 1 ? ` · best ${f.bestStreak}` : ''}`;
@@ -996,6 +1056,8 @@ class YokusGame {
 
   startWalkTo(n) {
     if (this.state.mode === 'walking' || this.state.mode === 'entering') return;
+    this.stops.stopChat();
+    setHeadTarget(this.player, null);
     this.state.mode = 'walking';
     this.state.toStop = n;
     this.rig.beginWalk(n, { toApproach: !!this.world.approachSpots?.[n] });
@@ -1016,8 +1078,10 @@ class YokusGame {
 
   finish() {
     this.state.ended = true;
+    this.menuUnlocked = true;
     try {
       localStorage.removeItem('yokus.stop');
+      localStorage.setItem('yokus.completed', '1');
     } catch {}
   }
 

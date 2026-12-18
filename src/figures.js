@@ -495,9 +495,9 @@ export function setHeadTarget(g, worldTarget = null, strength = 1.0) {
   }
   const desiredWorldYaw = Math.atan2(worldTarget.x - g.position.x, worldTarget.z - g.position.z);
   let rel = Math.atan2(Math.sin(desiredWorldYaw - g.rotation.y), Math.cos(desiredWorldYaw - g.rotation.y));
-  rel = clamp(rel, -1.25, 1.25) * strength;
-  r.torsoTwist = clamp(rel * 0.42, -0.5, 0.5);
-  r.lookYaw = clamp(rel * 0.65, -0.78, 0.78);
+  rel = clamp(rel, -1.05, 1.05) * strength;
+  r.torsoTwist = clamp(rel * 0.34, -0.34, 0.34);
+  r.lookYaw = clamp(rel * 0.52, -0.52, 0.52);
 }
 
 export function getHandWorldPos(g, sideIndex = 1, out = new THREE.Vector3()) {

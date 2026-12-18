@@ -173,6 +173,7 @@ export function makeRoad(road, rng) {
   for (let i = 3; i < N - 3; i += 3) {
     const t = i / N;
     const p = road.getPoint(t);
+    if (p.z < -39.0) continue;
     const rDist = Math.abs(p.z - riverCenterZ(p.x));
     if (rDist < RIVER_HALF_WIDTH + 2.2) continue;
     const tan = road.getTangent(t);
@@ -190,15 +191,16 @@ export function makeRoad(road, rng) {
     }
   }
 
-  const curbGeo = new THREE.BoxGeometry(0.32, 0.14, 0.52);
+  const curbGeo = new THREE.BoxGeometry(0.32, 0.24, 0.52);
   const curbMat = plainMaterial('#ffffff');
   const curbs = new THREE.InstancedMesh(curbGeo, curbMat, stonePositions.length);
   const dummy = new THREE.Object3D();
   const col = new THREE.Color();
   stonePositions.forEach((sp, i) => {
-    dummy.position.set(sp.x, ground(sp.x, sp.z) + 0.055, sp.z);
-    dummy.rotation.set(0, sp.yaw, (rng() - 0.5) * 0.08);
-    dummy.scale.set(0.85 + rng() * 0.35, 0.8 + rng() * 0.45, 0.8 + rng() * 0.5);
+    const sy = 0.85 + rng() * 0.35;
+    dummy.position.set(sp.x, ground(sp.x, sp.z) + 0.01, sp.z);
+    dummy.rotation.set(0, sp.yaw, (rng() - 0.5) * 0.06);
+    dummy.scale.set(0.85 + rng() * 0.35, sy, 0.8 + rng() * 0.5);
     dummy.updateMatrix();
     curbs.setMatrixAt(i, dummy.matrix);
     col.set(i % 3 === 0 ? C.stoneLight : i % 3 === 1 ? '#b8ad94' : C.stoneMid);
@@ -462,16 +464,22 @@ export function makeTree(rng, kind = 'mulberry', scale = 1.0, occluder = false) 
 }
 
 // Sculpted mossy boulder clusters (signature look of full-20.png!)
-export function makeBoulderCluster(rng, count = 5, spread = 1.4, scale = 1.0) {
+export function makeBoulderCluster(rng, count = 5, spread = 1.4, scale = 1.0, worldX = null, worldZ = null, baseY = null) {
   const g = new THREE.Group();
+  const refY = baseY != null ? baseY : worldX != null && worldZ != null ? ground(worldX, worldZ) : 0;
   for (let i = 0; i < count; i++) {
     const r = (0.34 + rng() * 0.44) * scale;
     const rock = mesh(new THREE.IcosahedronGeometry(r, 1), i % 2 ? C.stoneMid : '#8c8374', 0.04, mossyStoneMat);
     const a = (i / count) * Math.PI * 2 + rng() * 0.6;
     const d = i === 0 ? 0 : (0.35 + rng() * 0.65) * spread;
-    rock.position.set(Math.cos(a) * d, r * 0.42, Math.sin(a) * d);
-    rock.scale.set(1.0 + rng() * 0.45, 0.58 + rng() * 0.35, 0.9 + rng() * 0.4);
-    rock.rotation.set((rng() - 0.5) * 0.3, rng() * Math.PI * 2, (rng() - 0.5) * 0.3);
+    const ox = Math.cos(a) * d;
+    const oz = Math.sin(a) * d;
+    const slopeOffset = worldX != null && worldZ != null ? ground(worldX + ox, worldZ + oz) - refY : 0;
+    const sy = 0.62 + rng() * 0.34;
+    // Plant rock firmly into the terrain/riverbed so downhill sides never float on slopes
+    rock.position.set(ox, slopeOffset + r * sy * 0.42, oz);
+    rock.scale.set(1.0 + rng() * 0.45, sy, 0.9 + rng() * 0.4);
+    rock.rotation.set((rng() - 0.5) * 0.22, rng() * Math.PI * 2, (rng() - 0.5) * 0.22);
     rock.castShadow = true;
     rock.receiveShadow = true;
     g.add(rock);
@@ -738,9 +746,9 @@ export function makeAgriculture(rng) {
 }
 
 // Walls: dry stone and weathered mud-brick
-export function dryStoneWall(parent, x, z, length = 6, axis = 'x', height = 0.72, rng = Math.random) {
-  const cols = Math.max(2, Math.floor(length / 0.52));
-  const rows = Math.max(2, Math.round(height / 0.24));
+export function dryStoneWall(parent, x, z, length = 6, axis = 'x', height = 0.72, rng = Math.random, fixedBaseY = null) {
+  const cols = Math.max(2, Math.ceil(length / 0.44));
+  const rows = Math.max(2, Math.round(height / 0.2));
   const stones = new THREE.InstancedMesh(
     new THREE.IcosahedronGeometry(1, 0),
     plainMaterial('#ffffff', {}, { moss: true }),
@@ -748,15 +756,20 @@ export function dryStoneWall(parent, x, z, length = 6, axis = 'x', height = 0.72
   );
   const dummy = new THREE.Object3D();
   const colour = new THREE.Color();
+  const parX = parent?.position?.x || 0;
+  const parY = parent?.position?.y || 0;
+  const parZ = parent?.position?.z || 0;
   let n = 0;
   for (let row = 0; row < rows; row++) {
     for (let col = 0; col < cols; col++) {
-      const along = (col - (cols - 1) / 2) * (length / cols) + (row % 2) * 0.14;
-      const px = x + (axis === 'x' ? along : (rng() - 0.5) * 0.08);
-      const pz = z + (axis === 'z' ? along : (rng() - 0.5) * 0.08);
-      dummy.position.set(px, ground(px, pz) + 0.13 + row * 0.23, pz);
-      dummy.rotation.set(rng() * 0.25, rng() * 3, rng() * 0.15);
-      dummy.scale.set(axis === 'x' ? 0.31 : 0.21, 0.14 + rng() * 0.035, axis === 'z' ? 0.31 : 0.21);
+      const along = (col - (cols - 1) / 2) * (length / cols) + (row % 2) * 0.11;
+      const px = x + (axis === 'x' ? along : (rng() - 0.5) * 0.06);
+      const pz = z + (axis === 'z' ? along : (rng() - 0.5) * 0.06);
+      // Sample terrain in world coordinates and convert back to parent local Y so child walls never float!
+      const baseY = fixedBaseY != null ? fixedBaseY : ground(px + parX, pz + parZ) - parY;
+      dummy.position.set(px, baseY + 0.07 + row * 0.175, pz);
+      dummy.rotation.set(rng() * 0.18, rng() * 3, rng() * 0.12);
+      dummy.scale.set(axis === 'x' ? 0.32 : 0.22, 0.155 + rng() * 0.03, axis === 'z' ? 0.32 : 0.22);
       dummy.updateMatrix();
       stones.setMatrixAt(n, dummy.matrix);
       colour.set(row % 3 === 0 ? C.stoneLight : C.stoneMid).offsetHSL(0, 0, (rng() - 0.5) * 0.06);
@@ -777,7 +790,8 @@ export function mudBrickWall(parent, x, z, length = 6, axis = 'x', height = 0.82
   const w = axis === 'x' ? length : 0.36;
   const d = axis === 'z' ? length : 0.36;
   const y = ground(x, z);
-  place(box(w, height, d, C.mud, 0.05), x, y + height * 0.5, z, g);
+  const embed = 0.28;
+  place(box(w, height + embed, d, C.mud, 0.05), x, y + (height - embed) * 0.5, z, g);
   // Warm stone coping on top
   place(box(w + 0.06, 0.1, d + 0.06, C.stoneLight, 0.03), x, y + height + 0.04, z, g);
   return g;
