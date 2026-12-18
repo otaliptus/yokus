@@ -289,10 +289,63 @@ export class RendererPipeline {
     this.screenQuad.frustumCulled = false;
     this.screenScene.add(this.screenQuad);
 
+    this.onResize = null;
+    this._lastDevW = 0;
+    this._lastDevH = 0;
+    this._lastDpr = 0;
+
+    // Hidden fixed full-bleed probe measuring 100lvw x 100lvh + safe-area insets so
+    // iOS Safari (including iPhone 17 / iOS 26 floating bottom bar + viewport-fit=cover)
+    // never leaves an uncovered background strip beneath the WebGL canvas.
+    const vpProbe = document.createElement('div');
+    vpProbe.setAttribute('aria-hidden', 'true');
+    vpProbe.style.cssText =
+      'position:fixed;top:0;left:0;width:100vw;width:100lvw;height:100vh;height:100lvh;' +
+      'padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px);' +
+      'box-sizing:border-box;pointer-events:none;visibility:hidden;z-index:-1;';
+    document.documentElement.appendChild(vpProbe);
+    this._vpProbe = vpProbe;
+
     this.resize = () => {
       const dpr = window.devicePixelRatio || 1;
-      const devW = Math.round(innerWidth * dpr);
-      const devH = Math.round(innerHeight * dpr);
+      const probeRect = this._vpProbe.getBoundingClientRect();
+      const vv = window.visualViewport;
+      const docEl = document.documentElement;
+      let viewW = Math.max(
+        innerWidth || 0,
+        docEl?.clientWidth || 0,
+        vv ? Math.ceil(vv.width) : 0,
+        Math.ceil(probeRect.width || 0)
+      );
+      let viewH = Math.max(
+        innerHeight || 0,
+        docEl?.clientHeight || 0,
+        vv ? Math.ceil(vv.height) : 0,
+        Math.ceil(probeRect.height || 0)
+      );
+      if (IS_MOBILE) {
+        const safeBottom = Math.ceil(parseFloat(getComputedStyle(this._vpProbe).paddingBottom) || 0);
+        const scrW = window.screen?.width || 0;
+        const scrH = window.screen?.height || 0;
+        const maxScreenH = scrW && scrH ? (viewW > viewH ? Math.min(scrW, scrH) : Math.max(scrW, scrH)) : Infinity;
+        if (safeBottom > 0) {
+          viewH = Math.max(
+            viewH,
+            Math.min(Math.ceil((innerHeight || 0) + safeBottom), maxScreenH),
+            Math.min(Math.ceil((probeRect.height || 0) + safeBottom), maxScreenH)
+          );
+        }
+      }
+
+      const devW = Math.max(1, Math.round(viewW * dpr));
+      const devH = Math.max(1, Math.round(viewH * dpr));
+      if (devW === this._lastDevW && devH === this._lastDevH && dpr === this._lastDpr) {
+        return;
+      }
+      this._lastDevW = devW;
+      this._lastDevH = devH;
+      this._lastDpr = dpr;
+
       // Target 360 art rows on desktop (exact 640x360 integer-scales 2x/3x/4x/6x on 720p/1080p/1440p/4K),
       // 184 rows on mobile so GPU & audio stay silky-smooth.
       const targetRows = IS_MOBILE ? 184 : 360;
@@ -314,11 +367,12 @@ export class RendererPipeline {
       this.rtFoliage.setSize(this.w, this.h);
       this.rtPost.setSize(this.w, this.h);
       this.outline.uniforms.resolution.value.set(this.w, this.h);
-      this.outline.uniforms.aspect.value = innerWidth / Math.max(1, innerHeight);
+      this.outline.uniforms.aspect.value = viewW / Math.max(1, viewH);
       this.upMaterial.uniforms.resolution.value.set(this.w, this.h);
       this.camera.userData.pixelWidth = this.w;
       this.camera.userData.pixelHeight = this.h;
       this.shadowDirty = true;
+      this.onResize?.();
 
       if (this.dprMedia && this.dprListener) {
         this.dprMedia.removeEventListener('change', this.dprListener);
@@ -331,6 +385,17 @@ export class RendererPipeline {
     };
 
     addEventListener('resize', this.resize);
+    window.visualViewport?.addEventListener('resize', this.resize);
+    addEventListener('orientationchange', () => {
+      this.resize();
+      setTimeout(this.resize, 120);
+      setTimeout(this.resize, 350);
+    });
+    addEventListener('pageshow', this.resize);
+    if (typeof ResizeObserver === 'function') {
+      this._vpObserver = new ResizeObserver(() => this.resize());
+      this._vpObserver.observe(this._vpProbe);
+    }
     this.resize();
   }
 

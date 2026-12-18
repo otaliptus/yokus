@@ -167,14 +167,14 @@ class YokusGame {
     this.ui.fkMenu?.addEventListener('click', () => this.returnToDuskPanorama());
     this.ui.menuReturn?.addEventListener('pointerdown', (e) => e.stopPropagation());
     this.ui.menuReturn?.addEventListener('click', () => this.returnToDuskPanorama());
-    addEventListener('resize', () => {
+    this.pipeline.onResize = () => {
       if (this.rig.fixed) {
         this.rig.setFixed(this.world.finalView.position, this.world.finalView.target, 44.0);
       } else {
         this.rig.applyCamera();
       }
       this.pipeline.forceShadowUpdate?.();
-    });
+    };
 
     this.installDebug();
     this.update(0);
